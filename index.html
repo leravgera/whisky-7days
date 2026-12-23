@@ -90,7 +90,7 @@
   .envs .env:nth-child(5) { grid-column: 1 / span 1; }
   .envs .row2 { grid-column: 1 / -1; display: flex; justify-content: center; gap: 14px; }
   .env { position: relative; width: 160px; height: 150px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; cursor: pointer;
-    background: none; border: 0; font: inherit; padding: 0; }
+    background: none; border: 0; font: inherit; padding: 0 0 29px; }
   .env::before { content: ""; position: absolute; top: 0; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #c9a04a; box-shadow: 0 2px 0 #6b4628; }
   .env img { width: 128px; image-rendering: auto; transition: transform .15s; }
   @media (hover: hover) { .env:hover img { transform: translateY(-4px) rotate(-2deg); } }
@@ -99,8 +99,6 @@
   .env.future img { filter: saturate(.55) brightness(.85); }
   .env.today img { animation: glow 1.6s ease-in-out infinite; }
   @keyframes glow { 50% { filter: drop-shadow(0 0 10px #ffd66b) brightness(1.08); } }
-  .env .date { margin-top: 6px; font: 700 15px Rubik, sans-serif; letter-spacing: .3px; color: #3a2416; background: #f5e7c8; padding: 5px 7px; border-radius: 4px; box-shadow: 0 2px 0 #6b4628; }
-  .env.future .date { opacity: .65; }
   .close { position: absolute; top: 10px; right: 12px; width: 36px; height: 36px; border-radius: 8px; border: 2px solid #3a2416; background: #f5e7c8;
     font: 700 18px Rubik, sans-serif; color: #3a2416; cursor: pointer; line-height: 1; }
   .mini { display: flex; align-items: flex-end; gap: 18px; margin: 18px 0 -6px; min-height: 118px; pointer-events: none; }
@@ -127,7 +125,7 @@
   .abig { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(30,18,10,.7); border-radius: 14px; z-index: 5; }
   .abig.show { display: flex; }
   .abig .abigin { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .env .cdown { position: absolute; left: 50%; bottom: -21px; transform: translateX(-50%); font: 700 12px Rubik, sans-serif; color: #fff6e3; text-shadow: 1px 1px 0 #6b4628; white-space: nowrap; }
+  .env .cdown { position: absolute; left: 50%; bottom: 3px; transform: translateX(-50%); font: 700 12px Rubik, sans-serif; color: #fff6e3; text-shadow: 1px 1px 0 #6b4628; white-space: nowrap; }
   #board .svopen { position: absolute; left: 22px; top: 22px; font: 700 14px Rubik, sans-serif; padding: 8px 14px; border-radius: 9px; border: 3px solid #3a2416;
     background: #f5e7c8; color: #3a2416; cursor: pointer; box-shadow: 0 3px 0 #3a2416; opacity: .9; }
   .sv { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 620px; margin: 0 auto; }
@@ -799,7 +797,7 @@ function renderCal() {
     const st = isDone(d) ? "done" : isOpen(d) ? "today" : "future";
     const img = st === "done" ? "open" : st === "today" ? "today" : "closed";
     const cd = st === "future" && unlockAt(d) !== Infinity ? `<span class="cdown">${leftText(d)}</span>` : "";
-    return `<button class="env ${st}" data-d="${d}" aria-label="Конверт ${d - 24}"><img src="assets/env_${img}.png" alt=""><span class="date">${d - 24}</span>${cd}</button>`;
+    return `<button class="env ${st}" data-d="${d}" aria-label="Конверт ${d - 24}"><img src="assets/env_${img}.png" alt="">${cd}</button>`;
   };
   board.innerHTML = `<button class="close" title="Закрыть">×</button>
     <h2>Семь дней с Виски</h2>
