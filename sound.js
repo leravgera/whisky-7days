@@ -357,7 +357,7 @@
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + dur + 0.05);
   }
-  let purr = null, lastMeow = -1;
+  let purr = null, lastMeow = -1, activeMeow = null;
   const FX = {
     click() { const t = ac.currentTime; tone(t, 1300, 900, 0.06, 0.12); },
     pop() { const t = ac.currentTime; tone(t, 520, 760, 0.09, 0.05); },
@@ -418,6 +418,7 @@
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.05); g.gain.linearRampToValueAtTime(0, t + 0.6);
       o.connect(f); f.connect(g); g.connect(sfxBus); o.start(t); o.stop(t + 0.65);
     },
+    bite() { if (ac.state === "running") noise(ac.currentTime, 0.095, "bandpass", 2600, 850, 0.34, 1.5); },
     crunch() { const t = ac.currentTime; for (let i = 0; i < 4; i++) noise(t + i * 0.06, 0.05, "bandpass", 1500 + Math.random() * 1500, 900, 0.3, 1.5); tone(t + 0.25, 660, 990, 0.12, 0.08, "square"); },
     eat() { const t = ac.currentTime; for (let i = 0; i < 7; i++) noise(t + i * 0.13 + Math.random() * 0.03, 0.06, "bandpass", 1300 + Math.random() * 1200, 800, 0.28, 1.4); },
     fanfare() { const t = ac.currentTime; [[523, 0], [659, 0.1], [784, 0.2], [1047, 0.32]].forEach(([f, d]) => tone(t + d, f, f, d > 0.3 ? 0.5 : 0.14, 0.1, "square")); },
@@ -446,13 +447,15 @@
       [p.s, p.lfo, p.br].forEach(n => n.stop(t + 0.8));
     },
     meow(mood) {
-      if (!meows.length) return;
+      if (!meows.length || activeMeow) return;
       let k = Math.floor(Math.random() * meows.length);
       if (meows.length > 1 && k === lastMeow) k = (k + 1 + Math.floor(Math.random() * (meows.length - 1))) % meows.length;
       lastMeow = k;
       const s = ac.createBufferSource(); s.buffer = meows[k];
       s.playbackRate.value = mood === "angry" ? 0.92 : 0.97 + Math.random() * 0.08;
-      const g = ac.createGain(); g.gain.value = 0.85; s.connect(g); g.connect(dryBus); s.start();
+      const g = ac.createGain(); g.gain.value = 0.85; s.connect(g); g.connect(dryBus);
+      s.onended = () => { activeMeow = null; };
+      s.start(); activeMeow = s;
     },
   };
 

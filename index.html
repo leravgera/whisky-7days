@@ -311,7 +311,9 @@ const [room, atlas, meta] = await Promise.all([
   load("assets/room.webp"), load("assets/whisky.webp"), fetch("assets/sprites.json").then(r => r.json())
 ]);
 const A = meta.anims; window.__W = W_dbg => W;
-A.eat = [A.groom[0], A.sad[0]];                       // ест из миски: голову вниз, к миске, и обратно
+// У миски хвост лежит на полу, глаза открыты и при наклоне, и при подъёме.
+A.eat = [A.lieDown[0], A.lieDown[2]];
+A.eatUp = [A.lieDown[2], A.lieDown[0], A.sitDown[2]];
 // корона «Хозяйки дома» (31 декабря): картинка и место на голове для каждого кадра
 let crownImg = null, crownAt = {};
 Promise.all([load("assets/crown.png"), fetch("assets/crown.json").then(r => r.json())]).then(([i, j]) => { crownImg = i; crownAt = j; }).catch(() => {});
@@ -321,12 +323,15 @@ const hasCrown = () => !!(P.days[31] && (P.days[31].openedAt || P.days[31].game)
 const ZONES = [
   ["calendar", 50, 105, 285, 190], ["stitch", 462, 52, 125, 92], ["toys", 582, 92, 150, 52], ["toys", 400, 400, 92, 185],
   ["books", 398, 238, 98, 128], ["books", 545, 165, 100, 80], ["tv", 525, 388, 258, 168], ["window", 895, 90, 237, 420],
-  ["curtain", 800, 60, 92, 590], ["curtain", 1135, 60, 92, 590], ["radiator", 903, 545, 222, 98], ["tree", 1150, 250, 222, 392],
+  // Видимая ткань на room.webp. Один контур для движения, подсветки и нажатий.
+  ["curtain", 805, 66, 87, 584, new Path2D("M805 66 H892 V650 H812 V140 H805 Z")],
+  ["curtain", 1135, 66, 92, 584, new Path2D("M1135 66 H1227 V330 L1210 370 L1182 450 L1156 530 L1144 574 V590 L1165 608 V650 H1135 Z")],
+  ["radiator", 903, 545, 222, 98], ["tree", 1144, 250, 228, 392],
   ["picture", 1325, 118, 425, 205], ["keyboard", 1390, 485, 52, 18], ["keyboard", 1629, 485, 50, 18],
   ["computer1", 1347, 390, 201, 66], ["computer1", 1546, 376, 79, 124],
   ["computer2", 1636, 390, 102, 66], ["computer2", 1745, 368, 82, 132], ["chair", 1630, 442, 132, 220],
   ["bed", 0, 410, 388, 352], ["door", 1835, 140, 78, 520], ["lights", 0, 14, 1913, 72],
-].map(([k, x, y, w, h]) => ({ k, x, y, w, h })).sort((a, b) => a.w * a.h - b.w * b.h);
+].map(([k, x, y, w, h, shape]) => ({ k, x, y, w, h, shape })).sort((a, b) => a.w * a.h - b.w * b.h);
 // ---------- подарки в комнате: закрытая коробка появляется после разблокировки награды ----------
 const GIFT_AT = { 25: [1585, 378], 26: [1371, 505], 27: [1000, 519], 28: [1203, 693], 29: [1283, 695], 30: [1352, 691], 31: [1060, 519] };
 const GIFT_DAYS = [25, 26, 27, 28, 29, 30, 31];
@@ -373,7 +378,7 @@ const zoneAt = (x, y) => {
     if (b && x >= b.x - 4 && x < b.x + b.w + 4 && y >= b.y - 4 && y < b.y + b.h + 4) return b;
   }
   const bb = bowlBox(); if (bb && x >= bb.x && x < bb.x + bb.w && y >= bb.y && y < bb.y + bb.h) return bb;
-  return ZONES.find(z => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h);
+  return ZONES.find(z => x >= z.x && x < z.x + z.w && y >= z.y && y < z.y + z.h && (!z.shape || ctx.isPointInPath(z.shape, x, y)));
 };
 // конверты на настенном календаре (для подсветки)
 const WALL_ENV = [[70, 128], [133, 128], [196, 128], [258, 128], [100, 208], [163, 208], [228, 208]];
@@ -381,19 +386,36 @@ const WALL_ENV = [[70, 128], [133, 128], [196, 128], [258, 128], [100, 208], [16
 // ---------- Виски ----------
 const W = { calmUntil: 0, v: 0, phase: 0, x: BED.x, y: BED.y, face: 1, anim: "sleep", fps: 1.2, loop: true, t0: 0, once: false, ctx: "sleep", asleep: true, onBed: true, moveTo: null, speed: 0 };
 function setAnim(name, fps = 8, loop = true) { if (name !== "sleep" && name !== "wake") W.asleep = false; if (W.anim !== name || !loop) { W.anim = name; W.t0 = now(); W.phase = 0; } W.fps = fps; W.loop = loop; }
+let jumpFrame = null, onLanding = null;
 function frame() {
+  if (jumpFrame !== null && W.anim.startsWith("jump")) return A[W.anim][jumpFrame];
   const fr = A[W.anim]; const n = fr.length;
   let i = (W.anim === "walk" || W.anim === "run") ? Math.floor(W.phase) : Math.floor((now() - W.t0) / 1000 * W.fps);
   i = W.loop ? i % n : Math.min(i, n - 1);
   return fr[i];
 }
-function catBox() { const f = frame(); const s = SIZE; return { x: W.x - f.ax * s, y: W.y - f.ay * s, w: f.w * s, h: f.h * s }; }
+// В комнате центрируем сидячие и лежачие позы, как переходы sitDown/lieDown.
+// Атлас общий с играми, поэтому поправки применяем только здесь.
+function anchorX(f) {
+  return SITTING.has(W.anim) || W.anim === "loaf" || W.anim === "sleep" ? f.w / 2 : f.ax;
+}
+// В вытянутой фазе бега лапы оторваны от пола (кадр обрезан по контуру).
+const anchorY = f => f.ay + (f === A.run[2] ? 25 : 0);
+function catBox() {
+  const f = frame(), ax = anchorX(f);
+  return { x: W.x - (W.face > 0 ? ax : f.w - ax) * SIZE, y: W.y - anchorY(f) * SIZE, w: f.w * SIZE, h: f.h * SIZE };
+}
 
 let tok = 0;                         // токен прерывания поведения
 const CANCEL = {};
 const sleepMs = (ms) => new Promise(r => setTimeout(r, ms));
-async function wait(ms, my) { const end = now() + ms; while (now() < end) { if (my !== tok) throw CANCEL; await sleepMs(40); } }
-const SITTING = new Set(["sit", "talk", "lookup", "groom", "yawn", "love", "tail", "swat", "alert", "happy", "angry", "shy", "wake", "sad", "puzzled", "eat"]);
+function check(my) { if (my !== tok) throw CANCEL; }
+async function wait(ms, my) {
+  const end = now() + ms;
+  while (now() < end) { check(my); await sleepMs(40); }
+  check(my); // отмена могла прийти и за последний интервал
+}
+const SITTING = new Set(["sit", "talk", "lookup", "groom", "yawn", "love", "tail", "swat", "alert", "happy", "angry", "shy", "wake", "sad", "puzzled"]);
 async function playOnce(name, fps, my) { setAnim(name, fps, false); await wait(A[name].length / fps * 1000 + 30, my); }
 async function getUp(my) {                         // из любой позы — встать на четыре лапы
   if (W.anim === "loaf" || W.anim === "sleep" || W.anim === "lieDown") await playOnce("lieUp", 7, my);
@@ -401,36 +423,47 @@ async function getUp(my) {                         // из любой позы �
 }
 async function turnTo(dir, my) {                   // разворот через кадр «мордочкой к зрителю»
   if (dir === W.face) return;
+  // Оба разворота уже нарисованы в нужном порядке, их не зеркалим.
   const name = W.face > 0 ? "turn" : "turnBack"; W.face = 1;
   await playOnce(name, 7, my); W.face = dir;
 }
 async function walkTo(x, my, run = false, spd = 0) {
+  check(my);
   x = Math.max(430, Math.min(1800, x));
   if (Math.abs(x - W.x) < 4) return;
   await getUp(my);
   await turnTo(x > W.x ? 1 : -1, my);
+  check(my);
   setAnim(run ? "run" : "walk", run ? 13 : 14);
   W.speed = spd || (run ? 470 : 185); W.moveTo = x; W.ctx = "walk";
-  while (W.moveTo !== null) { if (my !== tok) { W.moveTo = null; throw CANCEL; } await sleepMs(30); }
-  if (my !== tok) throw CANCEL;                   // остановили на ходу (погладили, позвали): не садимся поверх новой позы
-  await playOnce("sitDown", 8, my); setAnim("sit", 2.5);
+  while (W.moveTo !== null) { await sleepMs(30); check(my); }
+  await playOnce("sitDown", 8, my); setAnim("sit", 2.5); W.ctx = "sitting";
 }
 async function jump(tx, ty, my) {
   W.face = tx > W.x ? 1 : -1;
   const J = ty < W.y ? "jumpUp" : "jumpDown", arc = ty < W.y ? 120 : 45;
-  setAnim(J, 1, false); W.t0 = now(); W.fps = 0.001;          // присела
+  setAnim(J, 0, false);
   await wait(220, my);
-  const sx = W.x, sy = W.y, dur = 620, t0 = now();
-  W.anim = J; W.fps = 0; W.t0 = now() - 1000;                    // кадр 1 (полёт)
-  A.__force = 1;
-  while (now() - t0 < dur) {
-    if (my !== tok) { A.__force = null; throw CANCEL; }
-    const k = (now() - t0) / dur;
+  const sx = W.x, sy = W.y, dur = 620;
+  let prev = now(), elapsed = 0;
+  jumpFrame = 1;
+  while (elapsed < dur) {
+    await new Promise(requestAnimationFrame);
+    check(my);
+    const t = now();
+    elapsed += Math.min(50, t - prev); // как при ходьбе, не перескакиваем весь путь после паузы
+    prev = t;
+    const k = Math.min(1, elapsed / dur);
     W.x = sx + (tx - sx) * k; W.y = sy + (ty - sy) * k - Math.sin(Math.PI * k) * arc;
-    await sleepMs(16);
   }
-  W.x = tx; W.y = ty; A.__force = 2; SFX.land(); await wait(200, my); A.__force = null;
-  W.onBed = ty < FLOOR - 50;
+  W.x = tx; W.y = ty; W.onBed = ty < FLOOR - 50;
+  W.perchDown = ty === SILL.y ? SILL.x + 60 : 0;
+  jumpFrame = 2; SFX.land();
+  // Не обрываем полёт посередине. Выполняем только последнее действие игрока.
+  const action = onLanding; onLanding = null;
+  if (action) action();
+  await wait(200, my);
+  jumpFrame = null;
 }
 async function sitIdle(ms, my, c = "sitting") { setAnim("sit", 2.5); W.ctx = c; await wait(ms, my); }
 
@@ -472,7 +505,7 @@ async function sneeze(my) {
     say("react.sneeze", { prio: 1 });
     await wait(2600, my);
     setAnim("sit", 2.5); W.ctx = "sitting";
-  } finally { R.inT = R.snT = Infinity; }
+  } finally { if (my === tok) R.inT = R.snT = Infinity; }
 }
 async function zoomies(my) {                          // «Срочное дело.» на бегу, «Уже не срочное.» после остановки
   const far = W.x < 1100 ? rnd(1450, 1760) : rnd(470, 760);
@@ -486,16 +519,12 @@ async function zoomies(my) {                          // «Срочное дел
 const SILL = { x: 1012, y: 524 };
 async function snowHunt(my) {                         // запрыгивает на подоконник и ловит снежинки лапой
   await walkTo(SILL.x + 70, my);
-  W.perchDown = SILL.x + 60;
-  try { await jump(SILL.x, SILL.y, my); }
-  catch (e) { W.x = SILL.x; W.y = SILL.y; W.onBed = true; A.__force = null; setAnim("sit", 2.5); throw e; }   // прервали в прыжке: не зависаем в воздухе
+  await jump(SILL.x, SILL.y, my);
   setAnim("lookup", 1); W.ctx = "window"; await wait(1400, my);
   for (let i = 0; i < 2; i++) { W.face = i ? -1 : 1; SFX.whoosh(); setAnim("swat", 7, false); await wait(900, my); setAnim("lookup", 1); await wait(600, my); }
   say("react.snow", { prio: 1 });
   await wait(2800, my);
-  try { await jump(W.perchDown, FLOOR, my); }
-  catch (e) { W.x = W.perchDown; W.y = FLOOR; W.onBed = false; A.__force = null; setAnim("sit", 2.5); W.perchDown = 0; throw e; }
-  W.perchDown = 0;
+  await jump(W.perchDown, FLOOR, my);
   await sitIdle(2500, my);
 }
 
@@ -506,7 +535,7 @@ async function life() {
   while (true) {
     const my = tok;
     try {
-      if (busy() || now() < W.calmUntil) { await sleepMs(300); continue; }
+      if (busy() || feeding || W.moveTo !== null || now() < W.calmUntil) { await sleepMs(300); continue; }
       if (!W.onBed && !W.asleep && !cur && W.anim === "sit") {                 // секретные реакции: редко и только когда сидит спокойно
         if (now() > R.sneezeAt) { R.sneezeAt = now() + rnd(600e3, 900e3); await sneeze(my); continue; }
         if (now() > R.zoomAt) { R.zoomAt = now() + rnd(720e3, 1200e3); await zoomies(my); continue; }
@@ -515,7 +544,7 @@ async function life() {
       if (W.onBed) {
         if (W.asleep) { if (W.anim !== "sleep") setAnim("sleep", 1.2); await wait(rnd(6000, 14000), my); await wakeUp(my, true); }
         else if (W.anim === "wake" || W.anim === "yawn") setAnim("sit", 2.5);
-        await jump(W.perchDown || BED_EDGE, FLOOR, my); W.perchDown = 0; W.asleep = false;
+        await jump(W.perchDown || BED_EDGE, FLOOR, my); W.asleep = false;
         continue;
       }
       if (floorGifts().length && Math.random() < 0.09) { await sniffGifts(my); continue; }
@@ -525,7 +554,7 @@ async function life() {
       else if (r < 0.50 && now() > R.snowAt && Math.random() < 0.45) { R.snowAt = now() + rnd(240e3, 420e3); await snowHunt(my); }
       else if (r < 0.50) { await walkTo(1010, my); setAnim("lookup", 1); W.face = 1; W.ctx = "window"; await wait(rnd(7000, 12000), my); }
       else if (r < 0.60) { await walkTo(1470, my); W.ctx = "computer"; await sitIdle(rnd(6000, 10000), my, "computer"); }
-      else if (r < 0.68) { await eatAtBowl(my, false); }
+      else if (r < 0.68) { if (hungry()) await eatAtBowl(my, false); else await sitIdle(4000, my); }
       else if (r < 0.76) { await walkTo(1105, my); W.face = 1; W.ctx = "tree"; SFX.whoosh(); setAnim("swat", 7, false); await wait(900, my); await sitIdle(800, my); setAnim("swat", 7, false); await wait(900, my); await sitIdle(1500, my); }
       else if (r < 0.82) { await walkTo(rnd(500, 1700), my, true); await sitIdle(rnd(5000, 8000), my); }
       else if (r < 0.88) { await getUp(my); setAnim("stretch", 1.2, false); W.ctx = "stretch"; await wait(2600, my); await playOnce("sitDown", 7, my); await sitIdle(4000, my); }
@@ -536,16 +565,19 @@ async function life() {
   }
 }
 async function wakeUp(my, quiet) {
-  try {
-    setAnim("wake", 1, false); W.t0 = now(); await wait(1000, my);   // открыла глаза → потянулась → зевнула
-    W.asleep = false; await wait(1900, my);
-  } catch (e) {                                                       // прервали посреди зевка — просто садится, а не застывает с открытым ртом
-    W.asleep = false; if (W.anim === "wake") setAnim("sit", 2.5); throw e;
-  }
+  setAnim("wake", 1, false); await wait(1000, my);
+  W.asleep = false; await wait(1900, my);
   if (!quiet && Math.random() < 0.3) say("idle.wake", { prio: 0 });
   await sitIdle(700, my);
 }
-function interrupt() { tok++; W.moveTo = null; A.__force = null; }
+function interrupt() {
+  tok++; W.moveTo = null; W.v = 0; jumpFrame = onLanding = null;
+  if (feeding) {
+    feeding = false;
+    if (W.anim === "eat") { setAnim("sit", 2.5); W.ctx = "sitting"; }
+  }
+  R.inT = R.snT = Infinity;
+}
 
 // ---------- реплики ----------
 let cur = null, lastByKey = {};
@@ -561,7 +593,7 @@ function line(key) {                       // «мешок»: каждая фр�
   }
   const t = bag.shift(); lastByKey[key] = t; return t;
 }
-function say(key, { prio = 1, waitClick = false, dur } = {}) {
+function say(key, { prio = 1, waitClick = false, dur, meow = true } = {}) {
   if (cur && cur.prio > prio && now() < cur.until) return Promise.resolve();
   if (cur && cur.resolve) cur.resolve();
   const text = line(key);
@@ -570,7 +602,7 @@ function say(key, { prio = 1, waitClick = false, dur } = {}) {
   if (waitClick) { const m = document.createElement("span"); m.className = "more"; m.textContent = "дальше ▸"; bubble.appendChild(m); }
   bubble.classList.toggle("wait", waitClick);
   bubble.classList.add("show"); SFX.pop();
-  if (prio >= 2 && !key.startsWith("pet.") && Math.random() < 0.5) SFX.meow();
+  if (meow && prio >= 2 && !key.startsWith("pet.") && Math.random() < 0.5) SFX.meow();
   const d = dur || Math.min(7000, Math.max(2600, 1600 + text.length * 55));
   return new Promise(res => {
     cur = { prio, waitClick, until: waitClick ? Infinity : now() + d, resolve: null };
@@ -622,7 +654,6 @@ function petStart() {
   if (!P.petTried) { P.petTried = true; save(); }
   clearTimeout(touchTipT); hintEl.style.display = "none";
   interrupt(); pet.on = true; pet.t0 = now(); pet.stage = 0; petHintShown = true; hintEl.style.display = "none";
-  W.moveTo = null;
   if (W.asleep) { pet.stage = 9; SFX.meow("angry"); say("pet.sleeping", { prio: 2 }); setAnim("angry", 1); W.asleep = false; if (W.onBed) {} return; }
   setAnim("love", 1); SFX.purrStart(); say("pet.start", { prio: 2 });
 }
@@ -637,25 +668,34 @@ function petTick() {
 }
 function petEnd() {
   if (!pet.on) return;
-  const e = now() - pet.t0; pet.on = false; SFX.purrStop(); W.calmUntil = now() + 6000;
-  if (pet.stage === 9) { setTimeout(() => { if (!pet.on) { setAnim("tail", 2); setTimeout(() => !pet.on && !busy() && resume(), 2600); } }, 900); return; }
-  if (e > 2000) { say("pet.respect", { prio: 2 }); setAnim("happy", 1); setTimeout(() => !pet.on && resume(), 3000); }
-  else { setAnim("happy", 1); setTimeout(() => !pet.on && resume(), 2500); }
+  const e = now() - pet.t0, my = tok;
+  pet.on = false; SFX.purrStop(); W.calmUntil = now() + 6000;
+  if (pet.stage === 9) {
+    setTimeout(() => { if (my === tok) setAnim("tail", 2); }, 900);
+  } else {
+    if (e > 2000) say("pet.respect", { prio: 2 });
+    setAnim("happy", 1);
+  }
+  setTimeout(() => { if (my === tok) resume(); }, pet.stage === 9 ? 3500 : e > 2000 ? 3000 : 2500);
 }
 function resume() {
-  tok++;
-  if (W.anim === "wake") { W.asleep = false; setAnim("sit", 2.5); }           // не оставляем её застывшей в зевке
+  interrupt();
+  if (W.anim === "wake") setAnim("sit", 2.5);
   if (!W.onBed) sitIdle(10, tok).catch(() => {});
 }
 
 // ---------- ввод ----------
-let hoverZone = null, overCat = false, downOnCat = false, holdTimer = null;
+let hoverZone = null, overCat = false, catPointer = null, holdTimer = null, catPress = false;
 function toBg(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * BW, y: (e.clientY - r.top) / r.height * BH }; }
-function hitCat(p) { const b = catBox(); const m = 10; return p.x > b.x + m && p.x < b.x + b.w - m && p.y > b.y + m && p.y < b.y + b.h; }
+function hitCat(p) {
+  const b = catBox(), m = 10;
+  return p.x > b.x + m && p.x < b.x + b.w - m && p.y > b.y + m && p.y < b.y + b.h && zoneAt(p.x, p.y)?.k !== "bowl";
+}
 cv.addEventListener("pointermove", (e) => {
   lastInput = now(); saidIdle = false;
   const p = toBg(e);
-  if (e.pointerType === "mouse") cursorPlay(p);
+  if (!e.isPrimary) return;
+  if (e.pointerType === "mouse" && catPointer === null) cursorPlay(p);
   overCat = hitCat(p);
   hoverZone = overCat || introRunning ? null : zoneAt(p.x, p.y);
   cv.classList.toggle("paw", overCat || !!hoverZone);
@@ -663,18 +703,37 @@ cv.addEventListener("pointermove", (e) => {
     const r = stage.getBoundingClientRect();
     hintEl.style.display = "block"; hintEl.style.left = (e.clientX - r.left + 16) + "px"; hintEl.style.top = (e.clientY - r.top + 18) + "px";
   } else if (now() > tipUntil) hintEl.style.display = "none";
-  if (pet.on && !overCat) petEnd();
+  if (pet.on && !overCat) cancelPress();
 });
-cv.addEventListener("pointerleave", () => { hoverZone = null; overCat = false; if (now() > tipUntil) hintEl.style.display = "none"; petEnd(); });
+function cancelPress() {
+  catPointer = null; clearTimeout(holdTimer); petEnd();
+}
+cv.addEventListener("pointerleave", (e) => {
+  if (!e.isPrimary) return;
+  hoverZone = null; overCat = false; if (now() > tipUntil) hintEl.style.display = "none";
+  cancelPress();
+});
 cv.addEventListener("pointerdown", (e) => {
+  if (!e.isPrimary) return;
   lastInput = now();
-  if (cur && cur.waitClick) return;
-  const p = toBg(e);
-  if (hitCat(p) && !introRunning) { downOnCat = true; clearTimeout(holdTimer); holdTimer = setTimeout(() => { if (downOnCat) petStart(); }, 380); }
+  catPress = !introRunning && !(cur && cur.waitClick) && hitCat(toBg(e));
+  if (!catPress) return;
+  catPointer = e.pointerId;
+  holdTimer = setTimeout(() => {
+    if (jumpFrame === 1) onLanding = () => { if (catPointer === e.pointerId) petStart(); };
+    else petStart();
+  }, 380);
 });
-window.addEventListener("pointerup", () => {
-  if (!downOnCat) return; downOnCat = false; clearTimeout(holdTimer);
-  if (pet.on) petEnd(); else catClick();
+window.addEventListener("pointercancel", e => { if (e.pointerId === catPointer) cancelPress(); });
+window.addEventListener("blur", cancelPress);
+window.addEventListener("pointerup", (e) => {
+  if (e.pointerId !== catPointer) return;
+  const tap = !pet.on;
+  cancelPress();
+  if (tap) {
+    if (jumpFrame === 1) onLanding = catClick;
+    else catClick();
+  }
 });
 // на телефоне нет «наведения мышкой»: после касания подсказываем, что Виски можно погладить, если подержать палец
 const TOUCH = document.documentElement.classList.contains("touch");
@@ -701,20 +760,26 @@ function catClick() {
     interrupt(); W.calmUntil = now() + 6000; W.face = W.x < BW / 2 ? 1 : -1; SFX.meow("angry");
     setAnim("angry", 1);
     const k = Math.random() < 0.5 ? (TOUCH ? "react.clicks.touch" : "react.clicks.mouse") : "react.clicks";
-    say(k, { prio: 2 }).then(() => { if (W.anim === "angry") setAnim("sit", 2.5); });
+    const my = tok;
+    say(k, { prio: 2, meow: false }).then(() => { if (my === tok && W.anim === "angry") setAnim("sit", 2.5); });
     return;
   }
   if (W.asleep) { say("pet.sleeping", { prio: 2 }); return; }
   interrupt(); W.calmUntil = now() + 5000; W.face = W.x < BW / 2 ? 1 : -1; SFX.meow();
-  setAnim("talk", 3); say("idle.look", { prio: 2 }).then(() => { if (!pet.on && W.anim === "talk") setAnim("sit", 2.5); });
-  if (!W.onBed) sitIdle(10, tok).catch(() => {});
-  setAnim("talk", 3);
+  const my = tok;
+  W.ctx = "sitting"; setAnim("talk", 3);
+  say("idle.look", { prio: 2, meow: false }).then(() => { if (my === tok && W.anim === "talk") setAnim("sit", 2.5); });
 }
 cv.addEventListener("click", (e) => {
+  if (catPress) return; // pointerup уже обработал кошку, даже если она успела сместиться
   if (cur && cur.waitClick) { cur.resolve(); return; }
-  if (introRunning) { nudgeSkip(); return; }     // пока Виски просыпается и говорит первые фразы, предметы не трогаем
+  if (introRunning) { nudgeSkip(); return; }
   const p = toBg(e);
   if (hitCat(p)) return;
+  if (jumpFrame === 1) onLanding = () => roomClick(p);
+  else roomClick(p);
+});
+function roomClick(p) {
   const z = zoneAt(p.x, p.y);
   if (!z) { if (TOUCH && Math.hypot(p.x - W.x, p.y - (W.y - 90)) < 300) startPlay(p, true); return; }
   if (z.k === "bowl") { bowlClick(); return; }
@@ -723,9 +788,9 @@ cv.addEventListener("click", (e) => {
   if (z.k === "tv" && (!P.eggTv || Math.random() < 0.3)) { P.eggTv = 1; save(); tvEvent(); return; }
   if (z.k === "curtain" && (!P.eggCur || Math.random() < 0.3)) { P.eggCur = 1; save(); curtainEvent(); return; }
   if (z.k === "door" && !W.onBed && !W.asleep && !pet.on && (!P.eggDoor || Math.random() < 0.3)) { P.eggDoor = 1; save(); doorEvent(); return; }
-  if (!W.onBed && !pet.on && !introRunning) { W.face = (z.x + z.w / 2) > W.x ? 1 : -1; }
+  if (!W.onBed && !pet.on && SITTING.has(W.anim)) W.face = z.x + z.w / 2 > W.x ? 1 : -1;
   say(objectKey(z.k), { prio: 2 });
-});
+}
 
 // ---------- пасхалки: все предметы, телевизор, шторы, дверь ----------
 const EGG_KINDS = [...new Set(ZONES.map(z => z.k)), "bowl"];
@@ -737,16 +802,25 @@ function noteSeen(k) {
   if (!P.eggAll && seenCount() === EGG_KINDS.length) { P.eggAll = true; save(); setTimeout(eggAll, 2800); }
 }
 function eggAll() {                                  // скрытое достижение: два облачка подряд
-  if (busy() || cur) { setTimeout(eggAll, 2500); return; }
-  SFX.fanfare(); setAnim(W.onBed ? W.anim : "happy", 1);
-  say("egg.all1", { prio: 2 }).then(() => { say("egg.all2", { prio: 2 }).then(() => { if (W.anim === "happy") setAnim("sit", 2.5); }); });
+  if (busy() || cur || W.anim !== "sit" || now() < W.calmUntil) { setTimeout(eggAll, 2500); return; }
+  interrupt(); const my = tok; W.calmUntil = now() + 15000;
+  SFX.fanfare(); setAnim("happy", 1);
+  say("egg.all1", { prio: 2 }).then(() => {
+    if (my !== tok) return;
+    say("egg.all2", { prio: 2 }).then(() => {
+      if (my === tok) { setAnim("sit", 2.5); W.calmUntil = now(); }
+    });
+  });
 }
 const TV = { x: 532, y: 397, w: 240, h: 143 };
 let tvFx = 0, curFx = 0;
 function reactTo(x, key) {                           // Виски поворачивается к источнику шума и удивляется
   if (W.asleep) return;                              // спит: эффект есть, реплики нет
   if (!W.onBed && !pet.on && !introRunning) { interrupt(); W.calmUntil = now() + 5500; W.face = x > W.x ? 1 : -1; setAnim("alert", 1); }
-  setTimeout(() => say(key, { prio: 2 }).then(() => { if (W.anim === "alert") setAnim("sit", 2.5); }), 700);
+  const my = tok;
+  setTimeout(() => {
+    if (my === tok) say(key, { prio: 2 }).then(() => { if (my === tok && W.anim === "alert") setAnim("sit", 2.5); });
+  }, 700);
 }
 function tvEvent() { tvFx = now(); SFX.tvStatic(0.55); setTimeout(() => SFX.tvStatic(0.4), 1500); reactTo(TV.x + TV.w / 2, "egg.tv"); }
 function drawTvFx(t) {                               // телевизор сам переключает каналы: помехи, настроечная таблица, помехи
@@ -763,15 +837,24 @@ function drawTvFx(t) {                               // телевизор са�
   ctx.globalAlpha = 0.18; ctx.fillStyle = "#000"; for (let y = TV.y; y < TV.y + TV.h; y += 3) ctx.fillRect(TV.x, y, TV.w, 1);
   ctx.restore();
 }
+// Вырезаем ткань один раз: при сдвиге к окну ветки и край шкафа не тянутся за ней.
+const curtains = ZONES.filter(z => z.k === "curtain").map(z => {
+  const cloth = document.createElement("canvas"); cloth.width = z.w; cloth.height = z.h;
+  const g = cloth.getContext("2d");
+  g.translate(-z.x, -z.y); g.clip(z.shape); g.drawImage(room, 0, 0);
+  return { ...z, cloth, phase: z.x < BW / 2 ? 0 : 1.7 };
+});
 function curtainEvent() { curFx = now(); SFX.rustle(); reactTo(1015, "egg.curtain"); }
 function drawCurtainFx(t) {                          // шторы колышутся сами, сильнее внизу, и успокаиваются
   if (!curFx) return; const e = t - curFx; if (e > 2800) { curFx = 0; return; }
   const decay = 1 - e / 2800;
-  for (const [cx, cw, ph] of [[800, 92, 0], [1135, 92, 1.7]]) {
-    for (let y = 60; y < 650; y += 4) {
-      const k = (y - 60) / 590, off = Math.round(7 * decay * k * Math.sin(e / 140 + y / 55 + ph));
-      if (off) ctx.drawImage(room, cx, y, cw, 4, cx + off, y, cw, 4);
+  for (const { x, y, w, h, shape, cloth, phase } of curtains) {
+    ctx.save(); ctx.clip(shape); // при обратном движении ткань остаётся за предметами
+    for (let row = 0; row < h; row += 4) {
+      const off = Math.round(7 * decay * row / h * Math.sin(e / 140 + (y + row) / 55 + phase));
+      if (off) ctx.drawImage(cloth, 0, row, w, 4, x + off, y + row, w, 4);
     }
+    ctx.restore();
   }
 }
 function doorEvent() {                               // стук в дверь: Виски бежит проверять
@@ -977,7 +1060,7 @@ function openDay(d) {
 let calHintAt = Infinity;
 async function intro() {
   introRunning = true; skipBtn.style.display = "block";
-  interrupt(); W.moveTo = null; W.v = 0; fade = {};
+  interrupt();
   const my = tok;
   try {
     W.x = BED.x; W.y = BED.y; W.onBed = true; W.asleep = true; W.face = 1; setAnim("sleep", 1.2); W.ctx = "sleep";
@@ -1004,14 +1087,14 @@ function finishIntro() {
 function endIntroNow() {
   if (!introRunning) return;
   interrupt(); if (cur) cur.resolve();
-  W.moveTo = null; W.v = 0; W.x = BED_EDGE + 60; W.y = FLOOR; W.onBed = false; W.asleep = false; W.face = 1; A.__force = null; fade = {};
+  W.x = BED_EDGE + 60; W.y = FLOOR; W.onBed = false; W.asleep = false; W.face = 1;
   setAnim("sit", 2.5); W.ctx = null;
   finishIntro();
 }
 function nudgeSkip() { skipBtn.classList.remove("nudge"); void skipBtn.offsetWidth; skipBtn.classList.add("nudge"); }
 skipBtn.onclick = () => {
   interrupt(); if (cur) cur.resolve(); SFX.click();
-  W.x = BED_EDGE + 60; W.y = FLOOR; W.onBed = false; W.asleep = false; W.face = 1; A.__force = null;
+  W.x = BED_EDGE + 60; W.y = FLOOR; W.onBed = false; W.asleep = false; W.face = 1;
   setAnim("talk", 3); say("intro.skip", { prio: 2 });
   finishIntro();
 };
@@ -1027,8 +1110,7 @@ const glow = document.createElement("canvas"); glow.width = glow.height = 64;
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }
 const twinkles = [];
 
-let last = now(), fade = {};
-const QUICK = new Set(["sitDown", "standUp", "lieDown", "lieUp", "turn", "turnBack", "jumpUp", "jumpDown", "swat"]);
+let last = now();
 let calFrozenAt = 0;
 function draw() {
   // комнату не видно под игрой, а под календарём она размыта: не тратим на неё силы телефона
@@ -1038,12 +1120,13 @@ function draw() {
   // движение
   if (W.moveTo !== null) {
     const d = W.moveTo - W.x, ad = Math.abs(d);
+    W.face = Math.sign(d) || W.face;
     const target = W.speed * Math.min(1, Math.max(0.3, ad / 110));       // тормозит у цели
     W.v += (target - W.v) * Math.min(1, dt * 3.5);                       // плавный разгон
-    const st = W.v * dt;
-    if (ad <= st || ad < 1) { W.x = W.moveTo; W.moveTo = null; W.v = 0; } else W.x += Math.sign(d) * st;
+    const st = ad < 1 ? ad : Math.min(ad, W.v * dt);
+    W.phase += st * W.fps / W.speed; // шаги привязаны к пройденному пути
+    if (st === ad) { W.x = W.moveTo; W.moveTo = null; W.v = 0; } else W.x += W.face * st;
   }
-  W.phase += dt * W.fps * ((W.anim === "walk" || W.anim === "run") ? Math.max(0.35, W.v / (W.speed || 1)) : 1);
   petTick(); randomTalk();
   if (!busy() && P.intro && now() > calHintAt && !P.calFound) { calHintAt = Infinity; say("intro.calendar_hint", { prio: 2 }); }
 
@@ -1084,30 +1167,31 @@ function draw() {
   const z = hoverZone;
   if (z && !calOpen) {
     ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = "rgba(255,225,160,0.07)";
-    ctx.fillRect(z.x, z.y, z.w, z.h); ctx.restore();
+    if (z.shape) ctx.fill(z.shape); else ctx.fillRect(z.x, z.y, z.w, z.h);
+    ctx.restore();
     ctx.save(); ctx.strokeStyle = "rgba(255,226,160,0.75)"; ctx.lineWidth = 3; ctx.setLineDash([10, 8]); ctx.lineDashOffset = -t / 40;
-    ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4); ctx.restore();
+    if (z.shape) ctx.stroke(z.shape); else ctx.strokeRect(z.x + 2, z.y + 2, z.w - 4, z.h - 4);
+    ctx.restore();
   }
   for (const zz of ZONES) if (zz.flash && t - zz.flash < 450) {
-    ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = `rgba(255,230,170,${0.22 * (1 - (t - zz.flash) / 450)})`; ctx.fillRect(zz.x, zz.y, zz.w, zz.h); ctx.restore();
+    ctx.save(); ctx.globalCompositeOperation = "lighter"; ctx.fillStyle = `rgba(255,230,170,${0.22 * (1 - (t - zz.flash) / 450)})`;
+    if (zz.shape) ctx.fill(zz.shape); else ctx.fillRect(zz.x, zz.y, zz.w, zz.h);
+    ctx.restore();
   }
 
   drawGifts(t);
-  drawBowl(t);
   // Виски
-  let f = frame();
-  if (A.__force != null && W.anim.startsWith("jump")) f = A[W.anim][A.__force];
-  const s = SIZE;
-  if (f !== fade.last && (W.anim !== fade.lastAnim || !W.loop || W.anim === "tail" || W.anim === "eat")) fade = { ...fade, f: fade.last, x: fade.lx, y: fade.ly, face: fade.lface, t: t };
-  fade.last = f; fade.lastAnim = W.anim; fade.lx = W.x; fade.ly = W.y; fade.lface = W.face;
-  const fk = fade.f ? Math.min(1, (t - fade.t) / (QUICK.has(W.anim) ? 110 : 230)) : 1;
+  const f = frame(), s = SIZE;
   const BREATH = { sit: [0.012, 0.45], talk: [0.010, 0.45], lookup: [0.012, 0.45], loaf: [0.016, 0.3], sleep: [0.022, 0.25], love: [0.014, 0.5], happy: [0.012, 0.45], tail: [0.010, 0.6], alert: [0.008, 0.5], angry: [0.010, 0.6], shy: [0.012, 0.4], sad: [0.010, 0.35], puzzled: [0.008, 0.5] }[W.anim];
   const br = BREATH ? BREATH[0] * Math.sin(t / 1000 * Math.PI * 2 * BREATH[1]) : 0;
   ctx.save(); ctx.translate(W.x, W.y); ctx.scale(W.face * s * (1 - br * 0.4), s * (1 + br));
   { const j = jerkNow(t); if (j) { ctx.translate(j.dx, 0); ctx.scale(1 + j.sx, 1 + j.sy); } }
   // тень
-  if (!W.onBed || true) { ctx.fillStyle = "rgba(20,10,10,0.22)"; ctx.beginPath(); ctx.ellipse(0, -2, f.w * 0.36, 9, 0, 0, Math.PI * 2); ctx.fill(); }
-  ctx.drawImage(atlas, f.x, f.y, f.w, f.h, -f.ax, -f.ay, f.w, f.h);
+  ctx.fillStyle = "rgba(20,10,10,0.22)"; ctx.beginPath(); ctx.ellipse(0, -2, f.w * 0.36, 9, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.translate(f.ax - anchorX(f), f.ay - anchorY(f));
+  const biting = (W.anim === "eat" || W.anim === "eatUp") && f === A.eat[1];
+  if (biting) drawBite(t, f);
+  else ctx.drawImage(atlas, f.x, f.y, f.w, f.h, -f.ax, -f.ay, f.w, f.h);
   const ca = crownImg && hasCrown() && crownAt[f.x + "," + f.y];
   if (ca) {                                    // корона сидит между ушами и качается вместе с Виски
     const cw = ca[2], ch = cw * crownImg.height / crownImg.width;
@@ -1115,10 +1199,7 @@ function draw() {
     ctx.drawImage(crownImg, -cw / 2, -ch * 0.85, cw, ch); ctx.restore();
   }
   ctx.restore();
-  if (fade.f && fk < 1) {   // плавная смена позы: старый кадр тает поверх нового
-    ctx.save(); ctx.globalAlpha = (1 - fk) * 0.9; ctx.translate(fade.x, fade.y); ctx.scale(fade.face * s, s);
-    ctx.drawImage(atlas, fade.f.x, fade.f.y, fade.f.w, fade.f.h, -fade.f.ax, -fade.f.ay, fade.f.w, fade.f.h); ctx.restore();
-  }
+  if (!biting) drawBowl(t);
   drawMist(t);
   drawPuffs(t);
   // zZ
@@ -1139,8 +1220,11 @@ function draw() {
 }
 
 // ---------- миска Виски ----------
-const BOWL = { x: 1852, y: 780, s: 0.8 }, EAT_X = 1712;      // миска у двери, Виски садится слева от неё
-let bowlImg = null, bowlM = null, bowlPop = 0, eatUntil = 0, nextCrunch = 0;
+const BOWL = { x: 1852, y: 780, s: 0.8 }, EAT_X = 1760;      // миска у двери, Виски садится слева от неё
+const PORTION = 3, MEAL_GAP = 5 * 60 * 1000, BITE_MS = 260;
+const hungry = () => !P.fedAt || Date.now() - P.fedAt >= MEAL_GAP;
+let bowlImg = null, bowlM = null, bowlPop = 0, feeding = false;
+let biteAt = Infinity, crunchAt = Infinity;
 Promise.all([load("assets/game26.webp"), fetch("assets/game26.json").then(r => r.json())]).then(([i, j]) => { bowlImg = i; bowlM = j; }).catch(() => {});
 const bowlFull = () => P.bowlFull !== false;
 function bowlBox() {
@@ -1154,32 +1238,84 @@ function drawBowl(t) {
   ctx.save(); ctx.fillStyle = "rgba(20,10,10,0.26)"; ctx.beginPath(); ctx.ellipse(BOWL.x, BOWL.y - 3, w * 0.47, 6, 0, 0, Math.PI * 2); ctx.fill();
   ctx.translate(BOWL.x, BOWL.y); ctx.scale(1 + sq, 1 - sq * 0.6);
   ctx.drawImage(bowlImg, m[0], m[1], m[2], m[3], -w / 2, -h, w, h); ctx.restore();
-  if (eatUntil && t < eatUntil && t > nextCrunch) {                  // хрум-хрум: крошки корма и надпись
-    nextCrunch = t + rnd(560, 820); SFX.crunch();
-    puff("хрум", BOWL.x + 18 + rnd(-8, 12), BOWL.y - h - 26);
-    for (let i = 0; i < 3; i++) crumbs.push({ x: BOWL.x + rnd(-16, 16), y: BOWL.y - h * 0.62, vx: rnd(-70, 70), vy: rnd(-190, -120), t });
+}
+
+// Разделяем лежачую позу по контуру мордочки. Лапы остаются на полу.
+const eatingPose = (() => {
+  const f = A.eat[1];
+  function layer() {
+    const c = document.createElement("canvas"); c.width = f.w; c.height = f.h;
+    const g = c.getContext("2d");
+    g.drawImage(atlas, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+    return g;
+  }
+  const head = layer(), body = layer();
+  const outline = new Path2D("M122 0 L130 45 Q127 72 153 81 L193 86 L212 86 L212 0 Z");
+  head.globalCompositeOperation = "destination-in"; head.fill(outline);
+  body.globalCompositeOperation = "destination-out"; body.fill(outline);
+  return { head: head.canvas, body: body.canvas };
+})();
+function drawBite(t, f) {
+  const ms = t - biteAt, afterCrunch = t - crunchAt;
+  const nod = ease(ms / BITE_MS) - ease((afterCrunch - 110) / 370);
+  ctx.drawImage(eatingPose.body, -f.ax, -f.ay);
+  ctx.save(); ctx.resetTransform(); drawBowl(t); ctx.restore(); // миска перед лапами, под мордочкой
+  const x = 132 - f.ax, y = 46 - f.ay;
+  const tilt = W.anim === "eatUp" ? 0.20 * (1 - ease((t - W.t0) * W.fps / 1000)) : 0.20 + nod * 0.31;
+  ctx.translate(x, y); ctx.rotate(tilt); ctx.translate(-x, -y);
+  ctx.drawImage(eatingPose.head, -f.ax, -f.ay); // корона следует за головой
+  // Ротик из кадра разговора раскрывается при наклоне и закрывается на «хрум».
+  const open = ease((ms - 35) / 145) - ease(afterCrunch / 125);
+  if (open > 0) {
+    const mouth = A.talk[1], x = 177 - f.ax, y = 72 - f.ay, gap = 15 * open;
+    ctx.drawImage(atlas, mouth.x + 144, mouth.y + 75, 26, 17, x, y, 22, gap);
+    if (gap > 5) ctx.drawImage(atlas, mouth.x + 144, mouth.y + 92, 26, 8, x, y + gap, 22, 8);
   }
 }
 async function eatAtBowl(my, run) {
+  if (feeding || !hungry()) return;
+  feeding = bowlFull();
   await walkTo(EAT_X, my, run); W.face = 1;
-  if (!bowlFull()) {                                          // миска пустая: сидит рядом и намекает
+  if (!bowlFull()) {
     W.ctx = "food"; setAnim("sit", 2.5); if (Math.random() < 0.5) say("object.bowl", { prio: 0 });
     await sitIdle(rnd(4500, 7000), my, "food"); return;
   }
-  W.ctx = "food"; setAnim("eat", 2.4); eatUntil = now() + rnd(4800, 6500); nextCrunch = now() + 250;
-  try { await wait(eatUntil - now(), my); } finally { eatUntil = 0; }
-  P.bowlFull = false; save();
+  biteAt = crunchAt = Infinity; W.ctx = "food"; setAnim("eat", 5, false);
+  await wait(240, my);
+  // Считаем укусы, а не время у миски. После прерывания доедаем остаток.
+  for (let i = P.bowlBites || 0; i < PORTION; i++) {
+    biteAt = now(); crunchAt = Infinity;
+    await wait(BITE_MS, my);
+    const t = now(); crunchAt = t;
+    SFX.bite();
+    puffs.push({ text: "хрум", x: BOWL.x + 23 + rnd(-4, 4), y: BOWL.y - 86, t, bite: true });
+    for (let j = 0; j < 3; j++) crumbs.push({ x: BOWL.x + rnd(-16, 16), y: BOWL.y - 37, vx: rnd(-70, 70), vy: rnd(-190, -120), t });
+    P.bowlBites = i + 1;
+    if (P.bowlBites === PORTION) {
+      P.bowlFull = false; P.fedAt = Date.now(); delete P.bowlBites;
+      W.ctx = "sitting";
+    }
+    save();
+    await wait(540, my);
+  }
+  await playOnce("eatUp", 7, my);
+  feeding = false;
   setAnim("happy", 1); await wait(1400, my); await sitIdle(1600, my);
 }
 function bowlClick() {
   noteSeen("bowl");
-  if (bowlFull()) { SFX.pop(); const k = objectKey("bowl"); say(k === "object.bowl" ? "bowl.full" : k, { prio: 2 }); return; }
-  P.bowlFull = true; save(); bowlPop = now(); SFX.crunch(); setTimeout(() => SFX.crunch(), 140); setTimeout(() => SFX.crunch(), 300);
-  for (let i = 0; i < 9; i++) crumbs.push({ x: BOWL.x + rnd(-22, 22), y: BOWL.y - 120 - rnd(0, 50), vx: rnd(-15, 15), vy: rnd(40, 120), t: now(), fall: BOWL.y - 34 });
-  if (introRunning || pet.on || calOpen || W.asleep || W.onBed) return;
+  if (feeding) return;
+  SFX.pop();
+  if (bowlFull()) {
+    const k = objectKey("bowl"); say(k === "object.bowl" ? "bowl.full" : k, { prio: 2 });
+  } else {
+    P.bowlFull = true; save(); bowlPop = now();
+    for (let i = 0; i < 9; i++) crumbs.push({ x: BOWL.x + rnd(-22, 22), y: BOWL.y - 120 - rnd(0, 50), vx: rnd(-15, 15), vy: rnd(40, 120), t: now(), fall: BOWL.y - 34 });
+    if (has("bowl.refill")) say("bowl.refill", { prio: 2 });
+  }
+  if (!hungry() || busy() || W.asleep || W.onBed) return;
   interrupt(); const my = tok; W.calmUntil = now() + 20000;
-  if (has("bowl.refill")) say("bowl.refill", { prio: 2 });
-  eatAtBowl(my, true).catch(() => {}).finally(() => { W.calmUntil = now() + 1500; });
+  eatAtBowl(my, true).catch(() => {}).finally(() => { if (my === tok) W.calmUntil = now() + 1500; });
 }
 
 // ---------- надписи-облачка («хрум», «нюх») и крошки ----------
@@ -1188,7 +1324,8 @@ function puff(text, x, y, big) { puffs.push({ text, x, y, t: now(), big }); }
 function drawPuffs(t) {
   ctx.save(); ctx.font = "12px 'Press Start 2P', monospace"; ctx.textAlign = "center";
   for (let i = puffs.length - 1; i >= 0; i--) {
-    const p = puffs[i], k = (t - p.t) / 1100; if (k > 1) { puffs.splice(i, 1); continue; }
+    const p = puffs[i], k = (t - p.t) / (p.bite ? 540 : 1100);
+    if (k > 1 || (p.bite && W.anim !== "eat")) { puffs.splice(i, 1); continue; }
     ctx.font = (p.big ? "22px" : "12px") + " 'Press Start 2P', monospace";
     ctx.globalAlpha = Math.sin(Math.PI * Math.min(1, k * 1.4)) * 0.95;
     ctx.lineWidth = 4; ctx.strokeStyle = "rgba(43,29,20,.85)"; ctx.strokeText(p.text, p.x, p.y - k * 34);
@@ -1196,7 +1333,7 @@ function drawPuffs(t) {
   }
   ctx.globalAlpha = 1;
   for (let i = crumbs.length - 1; i >= 0; i--) {
-    const c = crumbs[i], k = (t - c.t) / 1000; if (k > 1) { crumbs.splice(i, 1); continue; }
+    const c = crumbs[i], k = (t - c.t) / 1000; if (k > 1 || (!c.fall && W.anim !== "eat")) { crumbs.splice(i, 1); continue; }
     const y = c.y + c.vy * k + 420 * k * k, x = c.x + c.vx * k;
     if (c.fall && y > c.fall) { crumbs.splice(i, 1); continue; }
     if (!c.fall && y > BOWL.y - 4) { crumbs.splice(i, 1); continue; }
@@ -1254,7 +1391,7 @@ async function startPlay(p, tap) {
     SFX.whoosh(); setAnim("swat", 9, false); await wait(470, my);
     if (Math.random() < 0.4 && has("play.swat")) say("play.swat", { prio: 1 });
     await wait(420, my); setAnim("sit", 2.5);
-  } catch (e) {} finally { play.on = false; play.cool = now() + (tap ? 2500 : 6000); W.calmUntil = now() + 2500; }
+  } catch (e) {} finally { play.on = false; play.cool = now() + (tap ? 2500 : 6000); if (my === tok) W.calmUntil = now() + 2500; }
 }
 
 // ---------- сердечки на настенном календаре: пройденные дни ----------
@@ -1367,7 +1504,7 @@ function drawFireworks(t, dt) {
       fw.said = true;
       const yr = new Date().getFullYear();
       if (P.nySaid !== yr) { P.nySaid = yr; save(); if (has("newyear.midnight")) setTimeout(() => say("newyear.midnight", { prio: 2 }), 1600);
-        if (!busy() && !W.asleep && !W.onBed) { interrupt(); const my = tok; W.calmUntil = now() + 15000; walkTo(1010, my).then(() => { W.face = 1; setAnim("lookup", 1); W.ctx = "window"; }).catch(() => {}); } }
+        if (!busy() && !W.asleep && !W.onBed && jumpFrame !== 1) { interrupt(); const my = tok; W.calmUntil = now() + 15000; walkTo(1010, my).then(() => { W.face = 1; setAnim("lookup", 1); W.ctx = "window"; }).catch(() => {}); } }
     }
   }
   if (!fw.parts.length && !fw.flash) return;
@@ -1454,7 +1591,8 @@ window.VISKI = {
     resume();
     if (key === "game.quit" && !W.asleep && !W.onBed) {         // ушёл посреди игры: Виски немного грустит
       interrupt(); setAnim("sad", 1); W.calmUntil = now() + 4800;
-      setTimeout(() => { if (W.anim === "sad") setAnim("sit", 2.5); }, 3800);
+      const my = tok;
+      setTimeout(() => { if (my === tok && W.anim === "sad") setAnim("sit", 2.5); }, 3800);
     }
     if (key) setTimeout(() => say(key, { prio: 2 }), 300);
   },
@@ -1466,7 +1604,7 @@ window.__restart = () => {
   try { localStorage.removeItem(KEY); } catch (e) {}
   P = { intro: false, calFound: false, days: {} };
   calEl.classList.remove("open"); calOpen = false; pet.on = false;
-  introRunning = true; interrupt(); W.moveTo = null; W.v = 0; if (cur) cur.resolve(); calHintAt = Infinity;
+  introRunning = true; interrupt(); if (cur) cur.resolve(); calHintAt = Infinity;
   hideHome(); stage.classList.remove("on"); setTimeout(() => { stage.classList.add("on"); startIntro(); }, 600);
 };
 addEventListener("hashchange", () => { if (location.hash === "#sbros") window.__restart(); });
