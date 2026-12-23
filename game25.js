@@ -307,7 +307,7 @@
   }
   function intro() {
     newGame(); st.paused = true;
-    const b = showPanel(`<div class="tag">25 ДЕКАБРЯ</div><h2>«Это само упало!»</h2>
+    const b = showPanel(`<div class="tag">КОНВЕРТ 1</div><h2>«Это само упало!»</h2>
       <div class="rules"><p class="goal">Виски «случайно» роняет игрушки с ёлки. Лови их корзинкой.</p><ul>
         <li>Двигай корзинку мышью, стрелками или пальцем</li><li>Три раунда, и с каждым Виски всё хитрее</li><li>За раунд можно разбить не больше трёх игрушек</li></ul></div>
       <button class="btn main">Начать</button>`);
@@ -337,7 +337,7 @@
   }
   function win() {
     st.over = true; st.won = true; st.orns = []; st.cat.anim = "tail"; st.cat.at = now(); confetti(st.bx, GH * 0.7, 90);
-    const replay = !!day().card;                         // повторная победа: коротко, без письма и загадки
+    const replay = !!day().card && !!day().found;                         // повторная победа: коротко, без письма и экрана награды
     SFX.ding(); say("day25.win", replay ? 2400 : 3500);
     day().game = true; V.save();
     setTimeout(() => st && (replay ? replayDone() : letter(true)), replay ? 2400 : 2800);
@@ -347,7 +347,7 @@
     const key = V.has && V.has("replay.win") ? "replay.win" : "calendar.done";
     const b = showPanel(`<div class="who"><img src="assets/whisky_talk.png" alt=""><div class="say">${esc(V.line(key))}</div></div>
       <h2>Пройдено ещё раз!</h2>
-      <button class="btn main" data-a="play">Сыграть ещё раз</button> <button class="btn" data-a="menu">Меню дня</button> <button class="btn" data-a="home">В комнату</button>`);
+      <button class="btn main" data-a="play">Сыграть ещё раз</button> <button class="btn" data-a="menu">Меню конверта</button> <button class="btn" data-a="home">В комнату</button>`);
     b.querySelectorAll(".btn").forEach(btn => btn.onclick = () => {
       const a = btn.dataset.a; if (a === "play") start(true); if (a === "menu") menu(); if (a === "home") quit();
     });
@@ -366,49 +366,34 @@
     const ready = im && !(im.complete && im.naturalWidth) ? Promise.race([im.decode().catch(() => {}), new Promise(r => setTimeout(r, 2500))]) : Promise.resolve();
     ready.then(() => setTimeout(() => { if (b.isConnected) { c.classList.add("flip"); SFX.ding(); } }, chain ? 600 : 80));
     day().card = true; V.save();
-    b.querySelector(".btn").onclick = () => chain ? riddle() : menu();
+    b.querySelector(".btn").onclick = () => chain ? reward() : menu();
   }
-  function riddle() {
+  function reward() {
     if (st) st.paused = true;
-    const d = day(), hints = ["day25.hint1", "day25.hint"];
-    const render = () => {
-      const shown = hints.slice(0, d.hints || 0).map(k => `<div class="hint">${esc(V.line(k))}</div>`).join("");
-      const b = showPanel(`<div class="tag">ЗАГАДКА ВИСКИ</div>
-        <div class="who"><img src="assets/whisky_talk.png" alt=""><div class="say">${esc(V.line("day25.tease"))}</div></div>
-        <div class="note">${esc(V.line("day25.riddle"))}</div>${shown}
-        ${d.found ? `<div class="found">Подарок найден ✓</div>` : ""}
-        ${(d.hints || 0) < hints.length && !d.found ? `<button class="btn" data-a="hint">${d.hints ? "Ещё подсказка" : "Подсказка"}</button>` : ""}
-        ${d.found ? `<button class="btn main" data-a="home">В комнату</button>` : `<button class="btn main" data-a="found">Подарок найден!</button>`}`);
-      b.querySelectorAll(".btn").forEach(btn => btn.onclick = () => {
-        const a = btn.dataset.a;
-        if (a === "hint") { d.hints = (d.hints || 0) + 1; V.save(); SFX.paper(); render(); say("calendar.hint", 2200); }
-        if (a === "found") confirmFound();
-        if (a === "home") quit();
-      });
-    };
-    const confirmFound = () => {
-      const b = showPanel(`<h2>Точно нашёл?</h2><p class="rules" style="text-align:center">Подтверди, когда подарок уже у тебя в руках.</p>
-        <button class="btn main">Да, нашёл!</button> <button class="btn">Ещё ищу</button>`);
-      const [yes, no] = b.querySelectorAll(".btn");
-      yes.onclick = () => { d.found = true; V.save(); SFX.ding(); render(); say("day25.found", 6000); };
-      no.onclick = render;
-    };
-    render();
+    const dd = day(), first = !dd.found;
+    // Legacy found flag means the reward screen has been unlocked, not that a physical gift was found.
+    if (first) { dd.found = true; V.save(); SFX.ding(); }
+    const b = showPanel(`<div class="tag">НАГРАДА РАЗБЛОКИРОВАНА!</div>
+      <div class="reward-parcel" role="img" aria-label="Закрытая подарочная коробка"></div>
+      <div class="who"><img src="assets/whisky_talk.png" alt=""><div class="say">${esc(V.line("day25.reward"))}</div></div>
+      <p class="rules" style="text-align:center">Твой подарок вручат лично.</p>
+      <button class="btn main">В комнату</button>`);
+    b.querySelector(".btn").onclick = quit;
   }
   function menu() {               // повторное открытие пройденного дня
     if (!st) newGame();
     st.paused = true; st.over = true;
     const d = day();
-    const b = showPanel(`<div class="tag">25 ДЕКАБРЯ</div><h2>«Это само упало!»</h2>
+    const b = showPanel(`<div class="tag">КОНВЕРТ 1</div><h2>«Это само упало!»</h2>
       <button class="btn main" data-a="play">Сыграть ещё раз</button><br>
       <button class="btn" data-a="letter">Письмо</button> <button class="btn" data-a="card">Карточка</button>
-      <button class="btn" data-a="riddle">Загадка${d.found ? " ✓" : ""}</button>`);
+      <button class="btn" data-a="reward">Награда${d.found ? " ✓" : ""}</button>`);
     b.querySelectorAll(".btn").forEach(btn => btn.onclick = () => {
       const a = btn.dataset.a;
       if (a === "play") start(true);
       if (a === "letter") letter(false);
       if (a === "card") card(false);
-      if (a === "riddle") riddle();
+      if (a === "reward") reward();
     });
   }
   const esc = (s) => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
@@ -425,6 +410,7 @@
       const d0 = day();
       if (!d0.game) intro();
       else if (!d0.card) { newGame(); st.paused = true; st.over = true; letter(true); }   // вышел сразу после победы: продолжаем с письма
+      else if (!d0.found) { newGame(); st.paused = true; st.over = true; reward(); }
       else menu();
       layer.classList.add("open"); fit(); window.__gameOpen = true; if (window.MUSIC) MUSIC.play("g25");
       draw();

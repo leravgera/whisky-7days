@@ -168,13 +168,13 @@
   }
   // Письмо дня: сначала записка от Виски (если есть), потом письмо автора в конверте.
   window.letterFlow = function (showPanel, d, nextLabel, onDone) {
-    const note = (window.WHISKY_NOTES || {})[d], text = (window.LETTERS || {})[d] || `Здесь будет твоё письмо на ${d} декабря.`;
+    const note = (window.WHISKY_NOTES || {})[d], text = (window.LETTERS || {})[d] || `Здесь будет твоё письмо для конверта ${d - 24}.`;
     const author = () => {
       if (window.SFX) SFX.paper();
       const b = showPanel(`<div class="lwrap">
         <div class="lenv"><div class="e-back"></div><div class="e-paper"></div>${ENV_FRONT}<div class="e-flap">${ENV_FLAP}</div><div class="e-seal">♥</div></div>
         <div class="lhint">нажми на конверт, чтобы открыть</div>
-        <div class="lsheet"><div class="lscroll"><div class="ldate">${d} декабря</div>${paras(text)}<div class="lend"></div></div>${KISS}</div>
+        <div class="lsheet"><div class="lscroll"><div class="ldate">Конверт ${d - 24}</div>${paras(text)}<div class="lend"></div></div>${KISS}</div>
         <button class="btn main lnext">${nextLabel}</button></div>`);
       b.classList.add("lbox");
       const w = b.querySelector(".lwrap"), ps = w.querySelectorAll(".lsheet p");
@@ -233,7 +233,7 @@
         <div class="top"><div class="num">${NUM[d] || "?"}</div><div class="ttl">${esc(c.title || "")}</div></div>
         <div class="art" style="--c1:${bg[0]};--c2:${bg[1]};--c3:${bg[2]}"><div class="rays"></div><div class="dots"></div><img src="${esc(c.img || "")}" alt=""><div class="stars">${stars}</div></div>
         <div class="type">${esc(c.type || "Кошка")}</div>
-        <div class="foot"><span>СЕМЬ ДНЕЙ С ВИСКИ</span><span>${NUM[d] || "?"}/7 · ${d}.12.2026</span></div>
+        <div class="foot"><span>СЕМЬ ДНЕЙ С ВИСКИ</span><span>${NUM[d] || "?"}/7</span></div>
         <div class="shine"></div></div></div>
     </div></div>`;
   };

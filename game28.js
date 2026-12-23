@@ -630,7 +630,7 @@
   };
 
   const shell = DayShell({
-    d: 28, W, H, music: "g28", title: "Рецепт под секретом: Сырники", hints: ["day28.hint1", "day28.hint"],
+    d: 28, W, H, music: "g28", title: "Рецепт под секретом: Сырники",
     rules: { goal: "Рецепт сырников перепутался. Готовим по шагам, а в конце будет сгущёнка.", how: ["Собери на столе нужные продукты, лишнего не бери", "Разложи шаги рецепта по порядку", "Жарь: нажимай на сырник, когда кольцо станет зелёным"] },
   }, game);
   window.Game28 = { open: (o) => shell.open(o), _st: () => st, _click: click, PAN, SLOTS, slotXY, _stage: (n) => [stage0, stage1, stage2, stage3][n](), _art: () => ({ drawPlate, drawPile, it, itM }) };

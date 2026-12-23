@@ -1,6 +1,6 @@
 // Финал 31 декабря — «Последний секрет Виски». Приключение прямо в комнате: Виски сама ходит к ёлке, компьютеру и стеллажу,
 // Марсель кликает подсвеченные места. 1) под ёлкой записка с лапкой; 2) в компьютере папка «Для Марселя»: расставить картинки по дням,
-// откроется порядок символов; 3) на стеллаже найти три символа; 4) шкатулка под ёлкой: выставить код → загадка про последний подарок.
+// откроется порядок символов; 3) на стеллаже найти три символа; 4) шкатулка под ёлкой: выставить код → экран последней награды.
 (function () {
   "use strict";
   const W = 1913, H = 822, FLOOR = 772;
@@ -277,11 +277,11 @@
       rr(g, WIN.x, WIN.y, WIN.w, WIN.h, 10); g.fillStyle = "#f4f1ea"; g.fill(); g.lineWidth = 2; g.strokeStyle = "#555"; g.stroke();
       g.fillStyle = "#2f3a55"; rr(g, WIN.x, WIN.y, WIN.w, 44, 10); g.fill(); g.fillRect(WIN.x, WIN.y + 30, WIN.w, 14);
       text(g, "Для Марселя", WIN.x + 18, WIN.y + 30, 19, "#fff", "left", 600);
-      text(g, "Расставь картинки по дням, когда ты их видел", WIN.x + WIN.w / 2, WIN.y + 86, 21, "#2b1d14", "center", 600);
+      text(g, "Расставь картинки по порядку конвертов", WIN.x + WIN.w / 2, WIN.y + 86, 21, "#2b1d14", "center", 600);
       [25, 26, 27, 28].forEach((dd, i) => {
         const r = slotRect(i); rr(g, r[0], r[1], r[2], r[3], 10);
         g.setLineDash(pc.placed[i] ? [] : [8, 6]); g.strokeStyle = pc.placed[i] ? "#6aa84f" : "#9b8f78"; g.lineWidth = 3; g.stroke(); g.setLineDash([]);
-        text(g, `${dd} декабря`, r[0] + r[2] / 2, r[1] + r[3] + 28, 18, "#5a4a3a", "center", 600);
+        text(g, `Конверт ${dd - 24}`, r[0] + r[2] / 2, r[1] + r[3] + 28, 18, "#5a4a3a", "center", 600);
         if (pc.placed[i]) drawSprite(g, TILE[pc.placed[i]], r[0] + r[2] / 2, r[1] + r[3] / 2, 112);
       });
       pc.tiles.forEach((dd, i) => {
@@ -461,7 +461,7 @@
   };
 
   const shell = DayShell({
-    d: 31, W, H, music: "room", title: "Последний секрет Виски", finale: true, hints: ["day31.hint1", "day31.hint2", "day31.hint3"],
+    d: 31, W, H, music: "room", title: "Последний секрет Виски", finale: true,
     rules: { goal: "Виски спрятала кое-что важное и, конечно, не помнит куда.", how: ["Иди за ней и нажимай на то, что она подсвечивает", "Собери подсказки и открой шкатулку", "Виски по-прежнему можно погладить"] },
   }, game);
   window.Game31 = { open: (o) => shell.open(o), _st: () => st, _click: click, _ny: () => game.newYear(() => {}), HOT, CH };

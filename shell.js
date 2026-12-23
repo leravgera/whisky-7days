@@ -1,5 +1,5 @@
 // Общая «обвязка» дня: окно мини-игры, облачка Виски, правила, проигрыш,
-// письмо, коллекционная карточка, загадка с подсказками, «Подарок найден!», меню повторного входа.
+// письмо, коллекционная карточка, экран разблокированной награды, меню повторного входа.
 // Каждая игра даёт только объект game: { load, newGame, step, draw, head, key? }.
 (function () {
   "use strict";
@@ -241,7 +241,7 @@
     }
     function intro() {
       game.newGame(); sh.paused = true;
-      const b = showPanel(`<div class="tag">${d} ДЕКАБРЯ</div><h2>«${esc(cfg.title)}»</h2><div class="rules">${typeof cfg.rules === "string" ? cfg.rules : `<p class="goal">${cfg.rules.goal}</p><ul>${cfg.rules.how.map((x) => `<li>${x}</li>`).join("")}</ul>`}</div><button class="btn main">Начать</button>`);
+      const b = showPanel(`<div class="tag">КОНВЕРТ ${d - 24}</div><h2>«${esc(cfg.title)}»</h2><div class="rules">${typeof cfg.rules === "string" ? cfg.rules : `<p class="goal">${cfg.rules.goal}</p><ul>${cfg.rules.how.map((x) => `<li>${x}</li>`).join("")}</ul>`}</div><button class="btn main">Начать</button>`);
       b.querySelector(".btn").onclick = () => start(false);
     }
     sh.lose = function (text) {
@@ -255,14 +255,14 @@
     };
     sh.win = function () {
       const dd0 = day();
-      if (dd0.card && (!cfg.finale || dd0.finaleSeen)) {     // повторная победа: без письма и загадки, коротко
+      if (dd0.card && dd0.found && (!cfg.finale || dd0.finaleSeen)) {     // повторная победа: без письма и экрана награды, коротко
         sh.playing = false; SFX.ding(); if (!cfg.finale) sh.say(`day${d}.win`, 2600); else SFX.fanfare();
         setTimeout(() => layer.classList.contains("open") && replayDone(), cfg.finale ? 1400 : 2400);
         return;
       }
-      if (cfg.finale) {                       // финал: шкатулка открыта → сразу загадка про последний подарок
+      if (cfg.finale) {                       // финал: шкатулка открыта → сразу экран последней награды
         sh.playing = false; day().game = true; V.save(); SFX.fanfare();
-        setTimeout(() => layer.classList.contains("open") && riddle(), 1400);
+        setTimeout(() => layer.classList.contains("open") && reward(), 1400);
         return;
       }
       sh.playing = false; SFX.ding(); sh.say(`day${d}.win`, 3500);
@@ -274,7 +274,7 @@
       const key = V.has && V.has("replay.win") ? "replay.win" : "calendar.done";
       const b = showPanel(`<div class="who"><img src="assets/whisky_talk.png" alt=""><div class="say">${esc(V.line(key))}</div></div>
         <h2>Пройдено ещё раз!</h2>
-        <button class="btn main" data-a="play">${cfg.finale ? "Пройти ещё раз" : "Сыграть ещё раз"}</button> <button class="btn" data-a="menu">Меню дня</button> <button class="btn" data-a="home">В комнату</button>`);
+        <button class="btn main" data-a="play">${cfg.finale ? "Пройти ещё раз" : "Сыграть ещё раз"}</button> <button class="btn" data-a="menu">Меню конверта</button> <button class="btn" data-a="home">В комнату</button>`);
       b.querySelectorAll(".btn").forEach(btn => btn.onclick = () => {
         const a = btn.dataset.a; if (a === "play") start(true); if (a === "menu") menu(); if (a === "home") quit();
       });
@@ -283,7 +283,7 @@
       sh.paused = true; day().letter = true; V.save();
       window.letterFlow(showPanel, d, chain ? "Дальше ▸" : "Назад", () => chain ? card(true) : menu());
     }
-    // финал после «Подарок найден»: письмо → тихие слова Виски → карточка → «С Новым годом!» с фейерверком
+    // финал после разблокировки награды: письмо → тихие слова Виски → карточка → «С Новым годом!» с фейерверком
     function finaleLetter() {
       sh.paused = true; day().letter = true; V.save();
       window.letterFlow(showPanel, d, "Дальше ▸", () => finalLines(0));
@@ -306,46 +306,30 @@
       const ready = im && !(im.complete && im.naturalWidth) ? Promise.race([im.decode().catch(() => {}), new Promise(r => setTimeout(r, 2500))]) : Promise.resolve();
       ready.then(() => setTimeout(() => { if (b.isConnected) { c.classList.add("flip"); SFX.ding(); } }, chain ? 600 : 80));
       day().card = true; V.save();
-      b.querySelector(".btn").onclick = () => chain ? (next ? next() : riddle()) : menu();
+      b.querySelector(".btn").onclick = () => chain ? (next ? next() : reward()) : menu();
     }
-    function riddle() {
+    function reward() {
       sh.paused = true;
-      const dd = day(), hints = cfg.hints || [];
-      const render = () => {
-        const shown = hints.slice(0, dd.hints || 0).map(k => `<div class="hint">${esc(V.line(k))}</div>`).join("");
-        const b = showPanel(`<div class="tag">ЗАГАДКА ВИСКИ</div>
-          <div class="who"><img src="assets/whisky_talk.png" alt=""><div class="say">${esc(V.line(`day${d}.tease`))}</div></div>
-          <div class="note">${esc(V.line(`day${d}.riddle`))}</div>${shown}
-          ${dd.found ? `<div class="found">Подарок найден ✓</div>` : ""}
-          ${(dd.hints || 0) < hints.length && !dd.found ? `<button class="btn" data-a="hint">${dd.hints ? "Ещё подсказка" : "Подсказка"}</button>` : ""}
-          ${dd.found ? (cfg.finale && !dd.finaleSeen ? `<button class="btn main" data-a="finale">Дальше ▸</button>` : `<button class="btn main" data-a="home">В комнату</button>`) : `<button class="btn main" data-a="found">Подарок найден!</button>`}`);
-        b.querySelectorAll(".btn").forEach(btn => btn.onclick = () => {
-          const a = btn.dataset.a;
-          if (a === "hint") { dd.hints = (dd.hints || 0) + 1; V.save(); SFX.paper(); render(); sh.say("calendar.hint", 2200); }
-          if (a === "found") confirmFound();
-          if (a === "home") quit();
-          if (a === "finale") finaleLetter();
-        });
-      };
-      const confirmFound = () => {
-        const b = showPanel(`<h2>Точно нашёл?</h2><p class="rules" style="text-align:center">Подтверди, когда подарок уже у тебя в руках.</p>
-          <button class="btn main">Да, нашёл!</button> <button class="btn">Ещё ищу</button>`);
-        const [yes, no] = b.querySelectorAll(".btn");
-        yes.onclick = () => { dd.found = true; V.save(); SFX.ding(); render(); sh.say(`day${d}.found`, 6000); };
-        no.onclick = render;
-      };
-      render();
+      const dd = day(), first = !dd.found;
+      if (first) { dd.found = true; V.save(); SFX.ding(); }
+      const goFinal = cfg.finale && !dd.finaleSeen;
+      const b = showPanel(`<div class="tag">НАГРАДА РАЗБЛОКИРОВАНА!</div>
+        <div class="reward-parcel" role="img" aria-label="Закрытая подарочная коробка"></div>
+        <div class="who"><img src="assets/whisky_talk.png" alt=""><div class="say">${esc(V.line(`day${d}.reward`))}</div></div>
+        <p class="rules" style="text-align:center">Твой подарок вручат лично.</p>
+        <button class="btn main">${goFinal ? "Дальше ▸" : "В комнату"}</button>`);
+      b.querySelector(".btn").onclick = goFinal ? finaleLetter : quit;
     }
     function menu() {
       game.newGame(); sh.paused = true; sh.playing = false;
       const dd = day();
-      const b = showPanel(`<div class="tag">${d} ДЕКАБРЯ</div><h2>«${esc(cfg.title)}»</h2>
+      const b = showPanel(`<div class="tag">КОНВЕРТ ${d - 24}</div><h2>«${esc(cfg.title)}»</h2>
         <button class="btn main" data-a="play">${cfg.finale ? "Пройти ещё раз" : "Сыграть ещё раз"}</button><br>
         <button class="btn" data-a="letter">Письмо</button> <button class="btn" data-a="card">Карточка</button>
-        <button class="btn" data-a="riddle">Загадка${dd.found ? " ✓" : ""}</button>${cfg.finale && dd.finaleSeen ? ` <button class="btn" data-a="ny">Фейерверк</button>` : ""}`);
+        <button class="btn" data-a="reward">Награда${dd.found ? " ✓" : ""}</button>${cfg.finale && dd.finaleSeen ? ` <button class="btn" data-a="ny">Фейерверк</button>` : ""}`);
       b.querySelectorAll(".btn").forEach(btn => btn.onclick = () => {
         const a = btn.dataset.a;
-        if (a === "play") start(true); if (a === "letter") letter(false); if (a === "card") card(false); if (a === "riddle") riddle();
+        if (a === "play") start(true); if (a === "letter") letter(false); if (a === "card") card(false); if (a === "reward") reward();
         if (a === "ny") newYear();
       });
     }
@@ -361,7 +345,8 @@
         // сначала правила/меню, и только потом показываем слой с игрой
         const dd = day();
         if (!dd.game) intro();
-        else if (cfg.finale ? !dd.finaleSeen : !dd.card) { game.newGame(); sh.paused = true; sh.playing = false; cfg.finale ? riddle() : letter(true); }   // вышел сразу после победы: продолжаем с письма
+        else if (cfg.finale ? !dd.finaleSeen : !dd.card) { game.newGame(); sh.paused = true; sh.playing = false; cfg.finale ? reward() : letter(true); }   // вышел сразу после победы: продолжаем с письма
+        else if (!dd.found) { game.newGame(); sh.paused = true; sh.playing = false; reward(); }
         else menu();
         layer.classList.add("open"); fit(); window.__gameOpen = true; window.__sh = sh;
         if (window.MUSIC) MUSIC.play(cfg.music || "room");

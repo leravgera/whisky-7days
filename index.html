@@ -195,6 +195,10 @@
     #home .hcat img { width: 96px; }
     #home .hsay { font-size: 15px; margin-bottom: 10px; }
   }
+
+  .reward-parcel { width:108.0px; height:105.5px; margin:4px auto 12px; background: url('assets/game30.webp') -321.1px 0.0px / 540.0px 195.8px no-repeat; animation: rewardPop .65s cubic-bezier(.2,.8,.25,1.3) both; filter: drop-shadow(0 5px 5px rgba(80,40,15,.25)); }
+  @keyframes rewardPop { from { opacity:0; transform:translateY(12px) scale(.65); } to { opacity:1; transform:none; } }
+  @media (prefers-reduced-motion: reduce) { .reward-parcel { animation:none; } }
 </style>
 </head>
 <body>
@@ -246,7 +250,7 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const KEY = "viski7.progress";
 let P = { intro: false, calFound: false, days: {} };
 try { const s = localStorage.getItem(KEY); if (s) P = Object.assign(P, JSON.parse(s)); } catch (e) {}
-// важные шаги (открыт конверт, пройдена игра, карточка, подарок найден): после них показываем метку «Сохранено»
+// важные шаги (открыт конверт, пройдена игра, карточка, награда разблокирована): после них показываем метку «Сохранено»
 const milestones = () => { let n = 0; for (const d in P.days) { const x = P.days[d] || {}; n += !!x.openedAt + !!x.game + !!x.card + !!x.found; } return n; };
 let savedSig = milestones(), saveBroken = false;
 const save = () => {
@@ -325,11 +329,15 @@ const ZONES = [
   ["computer2", 1636, 390, 102, 66], ["computer2", 1745, 368, 82, 132], ["chair", 1630, 442, 132, 220],
   ["bed", 0, 410, 388, 352], ["door", 1835, 140, 78, 520], ["lights", 0, 14, 1913, 72],
 ].map(([k, x, y, w, h]) => ({ k, x, y, w, h })).sort((a, b) => a.w * a.h - b.w * b.h);
-// ---------- подарки в комнате: подарок дня появляется после «Подарок найден!» ----------
+// ---------- подарки в комнате: закрытая коробка появляется после разблокировки награды ----------
 const GIFT_AT = { 25: [1585, 378], 26: [1371, 505], 27: [1000, 519], 28: [1203, 693], 29: [1283, 695], 30: [1352, 691], 31: [1060, 519] };
 const GIFT_DAYS = [25, 26, 27, 28, 29, 30, 31];
 let giftImg = null, giftMeta = {}; const giftPop = {};   // время появления (только в памяти)
-Promise.all([window.__veil("assets/gifts.bin", "image/webp").then(load), fetch("assets/gifts.json").then(r => r.json())]).then(([i, j]) => { giftImg = i; giftMeta = j; }).catch(() => {});
+Promise.all([load("assets/game30.webp"), fetch("assets/game30.json").then(r => r.json())]).then(([i, j]) => {
+  const types = ["kraft", "red", "gold", "green", "polka", "purple", "blue"];
+  giftMeta = Object.fromEntries(GIFT_DAYS.map((d, n) => { const m = j[types[n]]; return [d, [m.x, m.y, m.w, m.h, 44 + (n % 3) * 5]]; }));
+  giftImg = i;
+}).catch(() => {});
 const giftFound = (d) => !!(P.days[d] && P.days[d].found);
 function giftBox(d) {
   const m = giftMeta[d]; if (!m) return null; const [x, y] = GIFT_AT[d], h = m[4], w = m[2] * h / m[3];
@@ -791,7 +799,7 @@ function renderCal() {
     const st = isDone(d) ? "done" : isOpen(d) ? "today" : "future";
     const img = st === "done" ? "open" : st === "today" ? "today" : "closed";
     const cd = st === "future" && unlockAt(d) !== Infinity ? `<span class="cdown">${leftText(d)}</span>` : "";
-    return `<button class="env ${st}" data-d="${d}"><img src="assets/env_${img}.png" alt=""><span class="date">${d} дек</span>${cd}</button>`;
+    return `<button class="env ${st}" data-d="${d}" aria-label="Конверт ${d - 24}"><img src="assets/env_${img}.png" alt=""><span class="date">${d - 24}</span>${cd}</button>`;
   };
   board.innerHTML = `<button class="close" title="Закрыть">×</button>
     <h2>Семь дней с Виски</h2>
@@ -829,7 +837,7 @@ function renderAlbum() {
   const got = new Set(cardsGot()), n = got.size;
   const slot = (d) => got.has(d)
     ? `<button class="aslot got" data-d="${d}">${window.renderCard(d, { flipped: true })}</button>`
-    : `<div class="aslot empty"><div class="aq">?</div><div class="ad">${d} дек</div></div>`;
+    : `<div class="aslot empty"><div class="aq">?</div><div class="ad">${d - 24}</div></div>`;
   const hint = n === 7 ? "Все семь! Секретный бонус открыт." : n === 0 ? "Пока пусто. Карточки появятся после игр." : `Собрано ${n} из 7. Говорят, за полный альбом что-то будет…`;
   board.innerHTML = `<button class="close" title="Закрыть">×</button>
     <h2>Альбом Виски</h2>
@@ -957,7 +965,7 @@ function openDay(d) {
   if (G) { G.open({ beforeShow: () => { calEl.classList.remove("open"); calOpen = false; } }); return; }
   const info = DAYS.find(x => x.d === d);
   board.innerHTML = `<button class="close" title="Закрыть">×</button>
-    <div class="day"><div class="tag">${d} декабря</div><h3>«${info.title}»</h3>
+    <div class="day"><div class="tag">Конверт ${d - 24}</div><h3>«${info.title}»</h3>
     <p>Здесь будет мини-игра. Она появится на следующем этапе.</p><br>
     <button class="btn" id="back">◂ К календарю</button>
     ${TEST ? `<button class="btn alt" id="mark">${isDone(d) ? "Снять отметку" : "Отметить пройденным"} (тест)</button>` : ""}</div>`;

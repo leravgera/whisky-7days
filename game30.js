@@ -424,7 +424,7 @@
   };
 
   const shell = DayShell({
-    d: 30, W, H, music: "g30", title: "Башня Виски", hints: ["day30.hint"],
+    d: 30, W, H, music: "g30", title: "Башня Виски",
     rules: { goal: "Построй для Виски высокую башню из подарков.", how: ["Нажми на экран или пробел, чтобы отпустить коробку", "Ставь ровно: если башня перекосится, она рухнет", "Виски идёт к башне? Нажми на неё и прогони"] },
   }, game);
   window.Game30 = { open: (o) => shell.open(o), _st: () => st, _drop: drop, _click: click, ROUNDS, TX, BASE };
